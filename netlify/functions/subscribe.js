@@ -7,7 +7,7 @@ const ZUSATZ = require("../../zusatz.json");
 const GR = "https://api.getresponse.com/v3";
 const FELDER = { koerperschluessel_tor: "Tor-Name", koerperschluessel_link: "Link", koerperschluessel_pdf: "PDF" };
 // GetResponse-Textfelder fassen höchstens 255 Zeichen. Der Zusatztext wird deshalb satzweise auf
-// mehrere Felder verteilt (za = Körper mit Einleitung, zb = Gefühle, zc = Stärke) und in der Mail
+// mehrere Felder verteilt (za = Lebensbereich, zb = Sehnsucht, zc = Stärke) und in der Mail
 // mit [[custom_koerperschluessel_zusatz_a1]] [[..._a2]] ... hintereinander eingefügt.
 const ZUSATZ_GRUPPEN = { a: 3, b: 2, c: 2 };
 for (const [g, n] of Object.entries(ZUSATZ_GRUPPEN)) for (let i = 1; i <= n; i++) FELDER[`koerperschluessel_zusatz_${g}${i}`] = `Zusatz ${g}${i}`;
@@ -69,7 +69,7 @@ exports.handler = async function (event) {
     return { statusCode: 400, body: "Ungültige Anfrage" };
   }
 
-  const { email, name, tor, runde, age, kz, gz, sz } = payload;
+  const { email, name, tor, runde, age, kz, gz, sz, bz, hz } = payload;
 
   if (!name || typeof name !== "string" || !name.trim() || name.length > 80) {
     return { statusCode: 400, body: JSON.stringify({ error: "Name fehlt" }) };
@@ -107,14 +107,24 @@ exports.handler = async function (event) {
     }
   }
 
+  // Auf der Ergebnisseite zeigt der Test die Zusatzabsätze zu Körper (kz), Gefühlen (gz) und Stärke (sz).
+  // Diese werden NICHT gespeichert, weil Körper- und Gefühlsangaben Gesundheitsdaten sein können.
   const absaetze = zusatzAbsaetze(kz, gz, sz);
-  if (absaetze) {
+
+  // Für die Ergebnis-Mail werden nur Absätze ohne Gesundheitsbezug gespeichert:
+  // a = Lebensbereich (Frage 5, bz), b = Sehnsucht (Frage 6, hz), c = Stärke (Frage 8, sz).
+  const gueltig = (i, liste) => Number.isInteger(i) && i >= 0 && Array.isArray(liste) && i < liste.length;
+  const mailTexte = {
+    a: gueltig(bz, ZUSATZ.bereich) ? ZUSATZ.bereich[bz] : null,
+    b: gueltig(hz, ZUSATZ.sehnsucht) ? ZUSATZ.sehnsucht[hz] : null,
+    c: gueltig(sz, ZUSATZ.staerke) ? ZUSATZ.staerke[sz] : null,
+  };
+  if (mailTexte.a || mailTexte.b || mailTexte.c) {
     try {
       const ids = await feldIds(headers);
-      ["a", "b", "c"].forEach((g, gi) => {
-        // In der Mail steht die Überschrift "Dein persönlicher Zusatz" im Kästchen, deshalb ohne Einleitungssatz.
-          const text = gi === 0 ? absaetze[0].slice(ZUSATZ.intro.length + 1) : absaetze[gi];
-          const stuecke = teile(text).slice(0, ZUSATZ_GRUPPEN[g]);
+      ["a", "b", "c"].forEach((g) => {
+        if (!mailTexte[g]) return;
+        const stuecke = teile(mailTexte[g]).slice(0, ZUSATZ_GRUPPEN[g]);
         stuecke.forEach((t, i) => {
           const id = ids[`koerperschluessel_zusatz_${g}${i + 1}`];
           if (id) customFieldValues.push({ customFieldId: id, value: [t] });
