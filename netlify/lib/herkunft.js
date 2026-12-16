@@ -30,7 +30,7 @@ function felder(herkunft, ids) {
 // Meldet den Lead an Meta, mit derselben event_id wie der Browser. Fehler stören die Anmeldung nie.
 async function leadAnMeta(herkunft, { email, name }, kopf) {
   const token = process.env.META_CAPI_TOKEN, pixel = process.env.META_PIXEL_ID;
-  if (!herkunft.zustimmung || !herkunft.eventId) return;
+  if (!herkunft.zustimmung || !herkunft.eventId) return console.log("Server-Lead: nicht gesendet, keine Zustimmung.");
   if (!token || !pixel) return console.warn("META_CAPI_TOKEN oder META_PIXEL_ID fehlt, Server-Lead nicht gesendet.");
   const h = kopf || {};
   const vorname = name.trim().split(/\s+/)[0].toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -59,7 +59,9 @@ async function leadAnMeta(herkunft, { email, name }, kopf) {
       body: JSON.stringify({ data: [event], access_token: token, ...(test ? { test_event_code: test } : {}) }),
       signal: AbortSignal.timeout(2500),
     });
-    if (!r.ok) console.error("Meta-Antwort:", r.status, (await r.text()).slice(0, 300));
+    // Nur Status und event_id ins Protokoll, keine Personendaten.
+    if (r.ok) console.log("Server-Lead: von Meta angenommen,", herkunft.eventId);
+    else console.error("Meta-Antwort:", r.status, (await r.text()).slice(0, 300));
   } catch (e) {
     console.error("Meta nicht erreichbar:", e.name);
   }
