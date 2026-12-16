@@ -4,7 +4,6 @@ const { createHash } = require("crypto");
 
 const UTM = ["utm_source", "utm_medium", "utm_campaign", "utm_content"];
 const KENNUNGEN = ["fbclid", "fbp", "fbc"]; // nur mit Zustimmung im Cookie-Banner
-const META = `https://graph.facebook.com/v25.0/${process.env.META_PIXEL_ID || "258201755119406"}/events`;
 const SEITE = "https://koerperschluessel.claudialoew.de/"; // bewusst nur die Startadresse
 
 const sauber = (v, max) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, max) : "");
@@ -30,9 +29,9 @@ function felder(herkunft, ids) {
 
 // Meldet den Lead an Meta, mit derselben event_id wie der Browser. Fehler stören die Anmeldung nie.
 async function leadAnMeta(herkunft, { email, name }, kopf) {
-  const token = process.env.META_CAPI_TOKEN;
+  const token = process.env.META_CAPI_TOKEN, pixel = process.env.META_PIXEL_ID;
   if (!herkunft.zustimmung || !herkunft.eventId) return;
-  if (!token) return console.warn("META_CAPI_TOKEN fehlt, Server-Lead nicht gesendet.");
+  if (!token || !pixel) return console.warn("META_CAPI_TOKEN oder META_PIXEL_ID fehlt, Server-Lead nicht gesendet.");
   const h = kopf || {};
   const vorname = name.trim().split(/\s+/)[0].toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const person = {
@@ -54,7 +53,7 @@ async function leadAnMeta(herkunft, { email, name }, kopf) {
   };
   const test = process.env.META_TEST_EVENT_CODE; // nur für Testläufe setzen, danach wieder löschen
   try {
-    const r = await fetch(META, {
+    const r = await fetch(`https://graph.facebook.com/v25.0/${encodeURIComponent(pixel.trim())}/events`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ data: [event], access_token: token, ...(test ? { test_event_code: test } : {}) }),
