@@ -4,6 +4,7 @@
 
 const TORE = require("../../tore.json");
 const ZUSATZ = require("../../zusatz.json");
+const HERKUNFT = require("../lib/herkunft.js");
 const GR = "https://api.getresponse.com/v3";
 const FELDER = { koerperschluessel_tor: "Tor-Name", koerperschluessel_link: "Link", koerperschluessel_pdf: "PDF" };
 // GetResponse-Textfelder fassen höchstens 255 Zeichen. Der Zusatztext wird deshalb satzweise auf
@@ -44,7 +45,9 @@ async function feldIds(headers) {
   const ids = {};
   const r = await fetch(`${GR}/custom-fields?perPage=100`, { headers });
   const liste = r.ok ? await r.json() : [];
-  for (const f of liste) if (FELDER[f.name]) ids[f.name] = f.customFieldId;
+  // Die Herkunftsfelder (utm_…, fbclid, fbp, fbc) gibt es in GetResponse schon, sie werden hier nur gesucht.
+  const gesucht = new Set([...Object.keys(FELDER), ...HERKUNFT.UTM, ...HERKUNFT.KENNUNGEN]);
+  for (const f of liste) if (gesucht.has(f.name)) ids[f.name] = f.customFieldId;
   for (const name of Object.keys(FELDER)) {
     if (ids[name]) continue;
     const c = await fetch(`${GR}/custom-fields`, {
@@ -91,9 +94,12 @@ exports.handler = async function (event) {
   const headers = { "Content-Type": "application/json", "X-Auth-Token": `api-key ${apiKey}` };
   const torNr = Number.isInteger(tor) && tor >= 1 && tor <= 14 ? tor : null;
   const customFieldValues = [];
+  const herkunft = HERKUNFT.lies(payload.herkunft);
+  let idsAbruf; // Feldliste je Anmeldung nur einmal abrufen
+  const holeIds = () => (idsAbruf = idsAbruf || feldIds(headers));
   if (torNr) {
     try {
-      const ids = await feldIds(headers);
+      const ids = await holeIds();
       const eintrag = TORE.find((t) => t.number === torNr);
       const base = (process.env.URL || "").replace(/\/$/, "");
       const werte = {
@@ -121,7 +127,7 @@ exports.handler = async function (event) {
   };
   if (mailTexte.a || mailTexte.b || mailTexte.c) {
     try {
-      const ids = await feldIds(headers);
+      const ids = await holeIds();
       ["a", "b", "c"].forEach((g) => {
         if (!mailTexte[g]) return;
         const stuecke = teile(mailTexte[g]).slice(0, ZUSATZ_GRUPPEN[g]);
@@ -132,6 +138,13 @@ exports.handler = async function (event) {
       });
     } catch (e) {
       console.error("Zusatzfelder nicht verfügbar, Kontakt wird trotzdem angelegt:", e);
+    }
+  }
+  if (Object.keys(herkunft.werte).length) {
+    try {
+      customFieldValues.push(...HERKUNFT.felder(herkunft, await holeIds()));
+    } catch (e) {
+      console.error("Herkunftsfelder nicht verfügbar, Kontakt wird trotzdem angelegt:", e);
     }
   }
   const zusatzAntwort = absaetze ? { intro: ZUSATZ.intro, absaetze: [absaetze[0].slice(ZUSATZ.intro.length + 1), absaetze[1], absaetze[2]] } : null;
@@ -157,6 +170,7 @@ exports.handler = async function (event) {
 
     // GetResponse gibt bei Erfolg 202 Accepted zurück, kein JSON-Body.
     if (response.status === 202 || response.status === 201) {
+      await HERKUNFT.leadAnMeta(herkunft, { email, name }, event.headers);
       return { statusCode: 200, body: JSON.stringify({ success: true, zusatz: zusatzAntwort }) };
     }
 
@@ -164,7 +178,9 @@ exports.handler = async function (event) {
     const errorText = await response.text();
     console.error("GetResponse-Antwort:", response.status, errorText);
 
-    if (response.status === 400 && errorText.includes('"code":1008')) {
+    // GetResponse meldet das mit Status 409, vorsichtshalber gilt 400 weiterhin.
+    if ((response.status === 409 || response.status === 400) && /"code"\s*:\s*"?1008/.test(errorText)) {
+      await HERKUNFT.leadAnMeta(herkunft, { email, name }, event.headers);
       return { statusCode: 200, body: JSON.stringify({ success: true, note: "Kontakt existierte bereits", zusatz: zusatzAntwort }) };
     }
 
